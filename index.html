@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Studio eCampus</title>
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="icon.svg">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#24408e">
+<link rel="apple-touch-icon" href="icone/icona-192.png">
+</head>
+<body>
+<div id="app">
+  <nav id="rail" aria-label="Sezioni">
+    <div class="brand" title="Studio eCampus"><span>SE</span></div>
+    <button data-go="home" class="nav-b"><svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg><b>Home</b></button>
+    <button data-go="programma" class="nav-b"><svg viewBox="0 0 24 24"><path d="M4 5h16M4 10h16M4 15h10M4 20h7"/></svg><b>Programma</b></button>
+    <button data-go="ripasso" class="nav-b"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-3-6.2M20 4v5h-5"/></svg><b>Ripasso</b></button>
+    <button data-go="esame" class="nav-b"><svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M9 2h6"/></svg><b>Simulazione</b></button>
+    <button data-go="aperte" class="nav-b"><svg viewBox="0 0 24 24"><path d="M4 20l4-1 11-11-3-3L5 16zM14 6l3 3"/></svg><b>Aperte</b></button>
+    <button data-go="dispense" class="nav-b"><svg viewBox="0 0 24 24"><path d="M5 3h10l4 4v14H5zM15 3v4h4"/></svg><b>Dispense</b></button>
+    <button data-go="lab" class="nav-b"><svg viewBox="0 0 24 24"><path d="M9 3v6L4 19a1 1 0 0 0 1 2h14a1 1 0 0 0 1-2l-5-10V3M8 3h8"/></svg><b>Laboratori</b></button>
+    <div class="rail-gap"></div>
+    <button data-go="impostazioni" class="nav-b"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg><b>Impostazioni</b></button>
+  </nav>
+  <main id="main"></main>
+</div>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="lib/pdf.iife.js"></script>
+<script src="lib/pdf.worker.iife.js"></script>
+<script src="data.js"></script>
+<script src="testo.js"></script>
+<script src="app.js"></script>
+<script src="labs.js"></script>
+</body>
+</html>
