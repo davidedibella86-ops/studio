@@ -134,12 +134,39 @@ function pianoGiorni(cid = S.corso) {
 
 // ------------------------------------------------------------ PDF delle dispense
 const docs = {};
+// il PDF non viene mai letto tutto in memoria: pdf.js chiede solo i pezzi che servono (indispensabile sul telefono, RO pesa 96 MB)
+function apriPdf(blob) {
+  const T = class extends pdfjsLib.PDFDataRangeTransport {
+    requestDataRange(da, a) { blob.slice(da, a).arrayBuffer().then(b => this.onDataRange(da, new Uint8Array(b)), e => toast('Errore di lettura della dispensa: ' + erroreTesto(e))); }
+  };
+  return pdfjsLib.getDocument({ range: new T(blob.size, null), length: blob.size, rangeChunkSize: 262144, disableAutoFetch: true, disableStream: true, isEvalSupported: false }).promise;
+}
 async function documento(cid) {
   if (docs[cid]) return docs[cid];
   const blob = await DB.get('files', cid).catch(() => null);
   if (!blob) return null;
-  docs[cid] = pdfjsLib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()), isEvalSupported: false }).promise.catch(e => { delete docs[cid]; throw e; });
+  docs[cid] = apriPdf(blob).catch(e => { delete docs[cid]; throw e; });
   return docs[cid];
+}
+const erroreTesto = e => (e && (e.name || e.message)) ? `${e.name || 'Errore'}${e.message ? ': ' + e.message : ''}` : String(e);
+
+// zip delle dispense scelto senza estrarlo: si leggono i PDF che contiene (scompattati a pezzi, senza caricarli in memoria)
+async function pdfDaZip(f) {
+  const coda = new DataView(await f.slice(Math.max(0, f.size - 66000)).arrayBuffer());
+  let e = -1; for (let i = coda.byteLength - 22; i >= 0; i--) if (coda.getUint32(i, true) === 0x06054b50) { e = i; break; }
+  if (e < 0) throw new Error('zip non valido');
+  const n = coda.getUint16(e + 10, true), cdSize = coda.getUint32(e + 12, true), cdOff = coda.getUint32(e + 16, true);
+  const cd = new DataView(await f.slice(cdOff, cdOff + cdSize).arrayBuffer()), out = [];
+  for (let i = 0, k = 0; k < n; k++) {
+    const metodo = cd.getUint16(i + 10, true), comp = cd.getUint32(i + 20, true), ln = cd.getUint16(i + 28, true), lx = cd.getUint16(i + 30, true), lc = cd.getUint16(i + 32, true), off = cd.getUint32(i + 42, true);
+    const nome = new TextDecoder().decode(new Uint8Array(cd.buffer, i + 46, ln)); i += 46 + ln + lx + lc;
+    if (!/\.pdf$/i.test(nome)) continue;
+    const lh = new DataView(await f.slice(off, off + 30).arrayBuffer()), inizio = off + 30 + lh.getUint16(26, true) + lh.getUint16(28, true);
+    const dati = f.slice(inizio, inizio + comp);
+    const blob = metodo === 0 ? dati : await new Response(dati.stream().pipeThrough(new DecompressionStream('deflate-raw'))).blob();
+    out.push(new File([blob], nome.split('/').pop(), { type: 'application/pdf' }));
+  }
+  return out;
 }
 const COLORI = { penna: ['#24408e', '#b83227', '#2b2f33'], evid: ['#f2d544', '#8fd3a5', '#f5a6c8'] };
 const SPESSORI = { penna: [0.0012, 0.0022, 0.0036], evid: [0.009, 0.016, 0.026] };   // in frazione della larghezza della pagina
@@ -196,8 +223,9 @@ class Viewer {
     this.pg.classList.toggle('disegno', strumento.tipo !== 'mano');
   }
   async avvia() {
-    try { this.doc = await documento(this.cid); } catch (e) { this.doc = null; }
+    try { this.doc = await documento(this.cid); } catch (e) { this.doc = null; this.errore = erroreTesto(e); }
     if (!this.doc) {
+      if (this.errore) { this.sc.innerHTML = `<div class="vuoto"><h3>Non riesco ad aprire la dispensa</h3><p class="muted small">${esc(this.errore)}</p><p class="muted">Prova a caricarla di nuovo da Impostazioni.</p><button class="btn primario" onclick="vai('impostazioni')">Impostazioni</button></div>`; $('.tot', this.el).textContent = PAGINE[this.cid]; return; }
       this.sc.innerHTML = `<div class="vuoto"><h3>Dispensa non ancora caricata</h3><p class="muted">Carica una volta sola il PDF di ${NOMI[this.cid]} dalla cartella "dispense" che hai scaricato: resta salvato su questo dispositivo.</p><button class="btn primario" onclick="vai('impostazioni')">Carica le dispense</button></div>`;
       $('.tot', this.el).textContent = PAGINE[this.cid]; return;
     }
@@ -303,7 +331,7 @@ function vai(nome, ...args) {
   schermata = nome;
   $$('#rail .nav-b').forEach(b => b.classList.toggle('on', b.dataset.go === nome || (nome === 'lezione' && b.dataset.go === 'programma')));
   const m = $('#main'); m.scrollTop = 0;
-  (SCHERMATE[nome] || SCHERMATE.home)(m, ...args);
+  return (SCHERMATE[nome] || SCHERMATE.home)(m, ...args);
 }
 window.vai = vai;
 function selettoreCorso(corto) {
@@ -726,12 +754,22 @@ async function unisciInk(ink, tempi) {
 // riconosce PDF delle dispense, pacchetto dati e copie di sicurezza; restituisce un messaggio
 async function importaFile(f) {
   const testa = new Uint8Array(await f.slice(0, 5).arrayBuffer());
-  if (String.fromCharCode(...testa) === '%PDF-') {
-    const doc = await pdfjsLib.getDocument({ data: new Uint8Array(await f.arrayBuffer()), isEvalSupported: false }).promise;
-    const cid = doc.numPages === PAGINE.ro ? 'ro' : doc.numPages === PAGINE.ai ? 'ai' : /ro|ricerca/i.test(f.name) ? 'ro' : /ai|automaz/i.test(f.name) ? 'ai' : null;
-    if (!cid) return `${f.name}: non riconosco la dispensa (${doc.numPages} pagine)`;
-    await DB.put('files', cid, f); delete docs[cid];
-    return doc.numPages !== PAGINE[cid] ? `Attenzione: ${f.name} ha ${doc.numPages} pagine invece di ${PAGINE[cid]}, i collegamenti alle slide potrebbero non corrispondere` : `${NOMI[cid]}: dispensa caricata`;
+  const sig = String.fromCharCode(...testa);
+  if (sig.startsWith('PK')) {
+    const pdf = await pdfDaZip(f); if (!pdf.length) return `${f.name}: nello zip non ci sono PDF`;
+    const msg = []; for (const x of pdf) msg.push(await importaFile(x)); return msg.join(' - ');
+  }
+  if (sig === '%PDF-') {
+    let doc; try { doc = await apriPdf(f); } catch (e) { return `${f.name}: non riesco ad aprirlo come PDF (${erroreTesto(e)})`; }
+    const np = doc.numPages; doc.destroy();
+    const cid = np === PAGINE.ro ? 'ro' : np === PAGINE.ai ? 'ai' : /ro|ricerca/i.test(f.name) ? 'ro' : /ai|automaz/i.test(f.name) ? 'ai' : null;
+    if (!cid) return `${f.name}: non riconosco la dispensa (${np} pagine)`;
+    try { await DB.put('files', cid, f); } catch (e) { return `${f.name}: non riesco a salvarlo nel browser (${erroreTesto(e)})`; }
+    // controllo che la copia salvata si legga davvero
+    const salvato = await DB.get('files', cid).catch(() => null);
+    try { if (!salvato || String.fromCharCode(...new Uint8Array(await salvato.slice(0, 5).arrayBuffer())) !== '%PDF-') throw new Error('copia salvata illeggibile'); } catch (e) { return `${f.name}: salvato male (${erroreTesto(e)})`; }
+    delete docs[cid];
+    return np !== PAGINE[cid] ? `Attenzione: ${f.name} ha ${np} pagine invece di ${PAGINE[cid]}, i collegamenti alle slide potrebbero non corrispondere` : `${NOMI[cid]}: dispensa caricata`;
   }
   let d; try { d = JSON.parse(await f.text()); } catch (e) { return `${f.name}: file non riconosciuto`; }
   if (d.tipo === 'studio-ecampus-dati') { await DB.put('kv', 'dati', d); applicaDati(d); return 'Domande e schede caricate'; }
@@ -755,7 +793,7 @@ function benvenuto(m) {
       <label class="btn primario">Scegli i file<input type="file" id="ff" multiple hidden></label><ul id="esiti" class="risultati small"></ul>
       <div id="via" style="margin-top:12px"></div></div></div>`;
   $('#ff', m).onchange = async e => {
-    for (const f of e.target.files) { const li = document.createElement('li'); li.textContent = `Leggo ${f.name}...`; $('#esiti', m).append(li); try { li.textContent = await importaFile(f); } catch (err) { li.textContent = `${f.name}: non riesco a leggerlo`; } }
+    for (const f of e.target.files) { const li = document.createElement('li'); li.textContent = `Leggo ${f.name}...`; $('#esiti', m).append(li); try { li.textContent = await importaFile(f); } catch (err) { li.textContent = `${f.name}: non riesco a leggerlo (${erroreTesto(err)})`; } }
     if (D) $('#via', m).innerHTML = `<button class="btn primario" id="entra">Inizia</button>`, $('#entra', m).onclick = () => { $('#app').classList.remove('senza-dati'); vai('home'); };
   };
 }
@@ -777,9 +815,8 @@ async function impostazioni(m) {
   attivaSelettore(m, () => vai('impostazioni'));
   $('#pdf', m).onchange = async e => {
     const st = $('#stato', m);
-    for (const f of e.target.files) { st.textContent = `Leggo ${f.name}...`; try { toast(await importaFile(f)); } catch (err) { toast(`${f.name}: non riesco a leggerlo`); } }
-    st.textContent = '';
-    if (schermata === 'impostazioni') vai('impostazioni');
+    for (const f of e.target.files) { st.textContent = `Leggo ${f.name}...`; try { const r = await importaFile(f); toast(r); st.textContent = r; } catch (err) { st.textContent = `${f.name}: non riesco a leggerlo (${erroreTesto(err)})`; } }
+    if (schermata === 'impostazioni') { const r = st.textContent; await vai('impostazioni'); const s2 = $('#stato'); if (s2) s2.textContent = r; }
   };
   $('#exp', m).onclick = async () => { const f = await fileCopia(); const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; a.click(); };
   $('#cond', m)?.addEventListener('click', async () => {
